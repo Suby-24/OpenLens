@@ -12,6 +12,8 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
+from .consumption import build_consumption, render_consumption
+
 
 def read_rows(path: Path, required: set[str]) -> list[dict[str, str]]:
     with path.open(newline="", encoding="utf-8-sig") as file:
@@ -59,7 +61,8 @@ def build_directory(upper_path: Path, sub_paths: list[Path]) -> tuple[dict, int]
 
 
 def write_report(directory: dict, output: Path, skipped: int = 0, *,
-                 overwrite: bool = False, source_note: str = "") -> Path:
+                 overwrite: bool = False, source_note: str = "",
+                 consumption: dict | None = None) -> Path:
     """Write a standalone tree; automatic reports explicitly allow replacement."""
     if output.exists() and not overwrite:
         raise FileExistsError(f"Report already exists: {output}")
@@ -102,12 +105,13 @@ summary {{cursor:pointer;padding:10px 14px;font-weight:600}} summary span {{floa
 a {{color:#1759a5;text-decoration:none}} a:hover {{text-decoration:underline}}
 @media(max-width:600px) {{body {{margin:16px auto;padding:0 12px}} .meta {{display:block}}}}
 </style></head><body>
-<h1>OpenLens 카테고리 탐색</h1>
-<p class="note">{escape(source_note)}</p>
-<p class="note">상위 카테고리 {len(directory):,}개 · 영상 {total:,}개. 이름을 눌러 하위 카테고리와 영상을 펼쳐 보세요.
-예측 결과는 정답이 아니며, <code>review_needed</code>는 검토가 필요합니다.
-<code>ai_suggested</code>는 제목 단서로 만든 제안이며 영상 내용을 검증한 정답이 아닙니다.</p>
+{render_consumption(consumption) if consumption is not None else '<h1>OpenLens 카테고리 탐색</h1>'}
+<h2 class="library-heading">콘텐츠 보관함</h2>
+<p class="note">상위 카테고리 {len(directory):,}개 · 영상 {total:,}개 · 카테고리를 펼쳐 개별 영상을 확인하세요.</p>
 {warning}
+<details class="source-details"><summary>분류 상태와 결과 출처</summary>
+<p>{escape(source_note)}</p><p>예측 결과는 정답이 아니며 review_needed는 검토가 필요합니다.
+ai_suggested는 제목 단서로 만든 제안입니다.</p></details>
 <main>{''.join(parts)}</main>
 </body></html>
 """
@@ -136,7 +140,8 @@ def atomic_write(path: Path, text: str) -> None:
 
 
 def register_latest_results(upper: Path, subcategories: list[Path], *,
-                            project_root: Path | None = None) -> Path:
+                            project_root: Path | None = None, records: Path | None = None,
+                            timezone_name: str = "Asia/Dubai") -> Path:
     """Register explicit model outputs and rebuild the same current report."""
     root = (project_root or Path(__file__).resolve().parents[2]).resolve()
     upper = upper.resolve()
@@ -163,9 +168,13 @@ def register_latest_results(upper: Path, subcategories: list[Path], *,
     report = root / "artifacts/category-directory.html"
     note = f"최신 학습 결과 · 상위: {upper.name} · 하위: {', '.join(sorted(sources)) or '아직 없음'}. 브라우저를 새로고침하면 갱신된 보고서를 볼 수 있습니다."
     # All sources are validated before replacing the generated report or registry.
-    write_report(directory, report, skipped, overwrite=True, source_note=note)
+    records = records or root / "data/records/youtube-watch-events.csv"
+    consumption = build_consumption(directory, records, timezone_name) if records.exists() else None
+    write_report(directory, report, skipped, overwrite=True, source_note=note,
+                 consumption=consumption)
     registry = root / "data/predictions/latest-results.json"
-    atomic_write(registry, json.dumps({"upper": str(upper), "subcategories": sources},
+    atomic_write(registry, json.dumps({"upper": str(upper), "subcategories": sources,
+                                       "records": str(records), "timezone": timezone_name},
                                       ensure_ascii=False, indent=2))
     return report
 
@@ -189,7 +198,9 @@ def report_after_training(prediction: Path, *, parent: str | None = None,
             sources = dict(state["subcategories"])
             sources[parent] = str(prediction.resolve())
             report = register_latest_results(Path(state["upper"]),
-                                             [Path(p) for p in sources.values()], project_root=root)
+                                             [Path(p) for p in sources.values()], project_root=root,
+                                             records=Path(state["records"]) if state.get("records") else None,
+                                             timezone_name=state.get("timezone", "Asia/Dubai"))
         print(f"자동 갱신 보고서: {report}")
         return report
     except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
@@ -203,6 +214,8 @@ def main() -> None:
     parser.add_argument("--subcategory", type=Path, action="append", default=[],
                         help="Subcategory prediction CSV; repeat for multiple parents")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--records", type=Path, help="Personal watch-event CSV for consumption statistics")
+    parser.add_argument("--timezone", default="Asia/Dubai", help="Timezone used for calendar months")
     parser.add_argument("--latest", action="store_true",
                         help="Register model results and update artifacts/category-directory.html")
     args = parser.parse_args()
@@ -212,10 +225,12 @@ def main() -> None:
         parser.error("--output or --latest is required")
     try:
         if args.latest:
-            output = register_latest_results(args.upper, args.subcategory)
+            output = register_latest_results(args.upper, args.subcategory, records=args.records,
+                                             timezone_name=args.timezone)
         else:
             directory, skipped = build_directory(args.upper, args.subcategory)
-            output = write_report(directory, args.output, skipped)
+            consumption = build_consumption(directory, args.records, args.timezone) if args.records else None
+            output = write_report(directory, args.output, skipped, consumption=consumption)
     except (ValueError, FileExistsError) as exc:
         parser.error(str(exc))
     print(f"로컬 보고서: {output}")
