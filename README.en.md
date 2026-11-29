@@ -40,6 +40,18 @@ Repeat watches contribute to watch counts, while each video is counted only once
 
 External training examples are excluded from these statistics. Current classifications are based on video titles and may contain errors. These figures do not measure actual time spent watching or establish a user's beliefs.
 
+### Classifier comparison
+
+On 757 manually reviewed personal labels, a baseline and the current model were compared on identical folds (5-fold × 3 repeats). The classifier is the same; only the text representation differs.
+
+| Model | Macro-F1 | Accuracy |
+|---|---|---|
+| Majority class | 0.08 | 0.60 |
+| TF-IDF (char 2-4gram) + Logistic Regression | 0.42 | 0.74 |
+| **EmbeddingGemma + Logistic Regression** | **0.73** | **0.88** |
+
+The embedding model scored higher on all 15 folds, with the largest gains in categories with few examples. Details are in the [experiment notes (Korean)](docs/experiments/baseline-comparison.md).
+
 ## What's next
 
 The immediate goal is a usable personal MVP focused on:
