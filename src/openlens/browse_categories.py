@@ -12,6 +12,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
+from .channels import read_channels
 from .consumption import build_consumption, render_consumption
 
 
@@ -139,6 +140,11 @@ def atomic_write(path: Path, text: str) -> None:
             temporary.unlink()
 
 
+def load_channels(path: Path | None) -> dict[str, tuple[str, str]] | None:
+    """Read the optional channel lookup; dashboards still work without it."""
+    return read_channels(path) if path and path.exists() else None
+
+
 def register_latest_results(upper: Path, subcategories: list[Path], *,
                             project_root: Path | None = None, records: Path | None = None,
                             timezone_name: str = "Asia/Dubai") -> Path:
@@ -169,7 +175,8 @@ def register_latest_results(upper: Path, subcategories: list[Path], *,
     note = f"최신 학습 결과 · 상위: {upper.name} · 하위: {', '.join(sorted(sources)) or '아직 없음'}. 브라우저를 새로고침하면 갱신된 보고서를 볼 수 있습니다."
     # All sources are validated before replacing the generated report or registry.
     records = records or root / "data/records/youtube-watch-events.csv"
-    consumption = build_consumption(directory, records, timezone_name) if records.exists() else None
+    channels = load_channels(root / "data/records/youtube-video-channels.csv")
+    consumption = build_consumption(directory, records, timezone_name, channels) if records.exists() else None
     write_report(directory, report, skipped, overwrite=True, source_note=note,
                  consumption=consumption)
     registry = root / "data/predictions/latest-results.json"
@@ -215,6 +222,7 @@ def main() -> None:
                         help="Subcategory prediction CSV; repeat for multiple parents")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--records", type=Path, help="Personal watch-event CSV for consumption statistics")
+    parser.add_argument("--channels", type=Path, help="Private video-to-channel CSV from openlens.channels")
     parser.add_argument("--timezone", default="Asia/Dubai", help="Timezone used for calendar months")
     parser.add_argument("--latest", action="store_true",
                         help="Register model results and update artifacts/category-directory.html")
@@ -229,7 +237,8 @@ def main() -> None:
                                              timezone_name=args.timezone)
         else:
             directory, skipped = build_directory(args.upper, args.subcategory)
-            consumption = build_consumption(directory, args.records, args.timezone) if args.records else None
+            consumption = (build_consumption(directory, args.records, args.timezone, load_channels(args.channels))
+                           if args.records else None)
             output = write_report(directory, args.output, skipped, consumption=consumption)
     except (ValueError, FileExistsError) as exc:
         parser.error(str(exc))

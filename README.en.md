@@ -26,6 +26,7 @@ Select an interest gauge to explore its subcategories, or use the monthly chart 
 - Switch between watch counts and unique video counts
 - Explore category and subcategory shares
 - Browse monthly changes and individual videos
+- Check source (channel) concentration and repeat viewing by period and category
 
 ### How consumption shares are calculated
 
@@ -39,6 +40,19 @@ Personal watch events are matched to classification results by video ID.
 Repeat watches contribute to watch counts, while each video is counted only once within the selected period for unique-video counts. Subcategories show **both their share within the parent category and their share of overall consumption**.
 
 External training examples are excluded from these statistics. Current classifications are based on video titles and may contain errors. These figures do not measure actual time spent watching or establish a user's beliefs.
+
+### Source concentration and repeat viewing
+
+Channel information from the Takeout watch history is matched by video ID to show whether viewing within the selected period and category is concentrated in a few channels.
+
+| Metric | Calculation |
+|---|---|
+| Top-5 channel share | Watches of the 5 most-watched channels ÷ watches with a known channel |
+| Channels for half | Number of channels, most-watched first, needed to reach 50% of watches |
+| Effective channels | 1 ÷ Σ(channel share²): the number of equally watched channels with the same concentration |
+| Repeat-watch share | (watches − unique videos) ÷ watches |
+
+Watches without channel information are excluded from concentration and the coverage rate is shown alongside.
 
 ### Classifier comparison
 

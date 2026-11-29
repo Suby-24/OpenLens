@@ -11,12 +11,13 @@ for(const name of names)parent.add(new Option(name,name));
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 function choose(name){parent.value=parent.value===name?'':name;render();}
 function group(rows,key){const result=new Map();for(const r of rows){if(!result.has(r[key]))result.set(r[key],{watches:0,unique:0});const g=result.get(r[key]);g.watches+=r.watches;g.unique+=r.unique;}return [...result].sort((a,b)=>b[1][metric.value]-a[1][metric.value]);}
-function gauge(name,g,denominator,tint,onClick,active=false,globalTotal=null){
+function gauge(name,g,denominator,tint,onClick,active=false,globalTotal=null,key=null){
+ const k=key||metric.value;
  const wrap=node(onClick?'button':'div',undefined,'gauge-button'+(active?' active':''));
  if(onClick){wrap.type='button';wrap.addEventListener('click',onClick);wrap.setAttribute('aria-pressed',String(active));}
- const line=node('div',undefined,'gauge-line');line.append(node('span',name),node('span',pct(g[metric.value],denominator),'gauge-value'));
- const track=node('div',undefined,'gauge-track'),fill=node('div',undefined,'gauge-fill');fill.style.width=(denominator?100*g[metric.value]/denominator:0)+'%';fill.style.background=tint;track.append(fill);
- const extra=globalTotal===null?'':` · 전체 대비 ${pct(g[metric.value],globalTotal)}`;
+ const line=node('div',undefined,'gauge-line');line.append(node('span',name),node('span',pct(g[k],denominator),'gauge-value'));
+ const track=node('div',undefined,'gauge-track'),fill=node('div',undefined,'gauge-fill');fill.style.width=(denominator?100*g[k]/denominator:0)+'%';fill.style.background=tint;track.append(fill);
+ const extra=globalTotal===null?'':` · 전체 대비 ${pct(g[k],globalTotal)}`;
  wrap.append(line,track,node('small',`${fmt(g.watches)}회 · ${fmt(g.unique)}개${extra}`,'gauge-counts'));return wrap;
 }
 function cell(row,text){row.append(node('td',text));}
@@ -35,8 +36,23 @@ function render(){
  const children=el('child-bars');children.replaceChildren();
  if(parent.value){for(const [name,g] of group(selected,'child'))children.append(gauge(name,g,scope,color(parent.value),null,false,total));if(!selected.length)children.append(node('p','이 기간에는 해당 카테고리 기록이 없습니다.','empty'));}
  else children.append(node('p','왼쪽 관심사 게이지를 선택하면 하위 카테고리의 비중을 확인할 수 있습니다.','empty'));
- renderTrend();
+ renderTrend();renderSources();
  el('consumption-coverage').textContent=`전체 기록 ${fmt(data.watches)}회 · ${fmt(data.unique)}개 영상 · 분류 미연결 ${fmt(data.unmatched_unique)}개 · 월 경계 ${data.timezone}. 아래 콘텐츠 보관함은 기간 필터와 관계없이 전체 분류 목록을 표시합니다.`;
+}
+// Show channel concentration and repeat viewing for the selected period and category.
+function renderSources(){
+ const panel=el('source-panel');if(!data.sources){panel.hidden=true;return;}panel.hidden=false;
+ const m=(data.sources[period.value]||{})[parent.value||''];
+ el('source-scope').textContent=(period.value==='all'?'전체 기간':period.value)+' · '+(parent.value||'전체 카테고리');
+ const stats=el('source-stats'),channels=el('source-channels'),repeats=el('source-repeats');stats.replaceChildren();channels.replaceChildren();repeats.replaceChildren();
+ if(!m||!m.watches){stats.append(node('p','이 범위에는 기록이 없습니다.','empty'));el('source-note').textContent='';return;}
+ for(const [label,value] of [['상위 5개 채널 비중',m.known_watches?(100*m.top5_share).toFixed(1)+'%':'—'],['시청 절반을 채우는 채널',fmt(m.channels_for_half)+'개'],['실질 채널 수',m.effective_channels?fmt(Math.round(m.effective_channels))+'개':'—'],['반복 시청 비중',pct(m.repeat_watches,m.watches)]]){const item=node('div');item.append(node('strong',value),node('span',label));stats.append(item);}
+ const tint=parent.value?color(parent.value):'var(--accent)';
+ for(const c of m.top_channels)channels.append(gauge(c.name,c,m.known_watches,tint,null,false,null,'watches'));
+ if(!m.top_channels.length)channels.append(node('p','채널 정보가 연결된 시청이 없습니다.','empty'));
+ for(const r of m.top_repeats){const li=node('li',r.title);li.append(node('small',`${fmt(r.watches)}회${r.channel?' · '+r.channel:''}`));repeats.append(li);}
+ if(!m.top_repeats.length)repeats.append(node('p','반복 시청한 영상이 없습니다.','empty'));
+ el('source-note').textContent=`채널 확인 ${pct(m.known_watches,m.watches)} (${fmt(m.known_watches)}/${fmt(m.watches)}회) · 채널 ${fmt(m.channels)}개 · 반복 시청 영상 ${fmt(m.repeated_videos)}개 · 채널 게이지는 시청 횟수 기준`;
 }
 // Draw monthly stacks from the same aggregate data, without external libraries.
 function renderTrend(){

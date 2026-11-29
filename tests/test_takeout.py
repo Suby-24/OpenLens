@@ -50,6 +50,7 @@ class TakeoutParserTests(TestCase):
         self.assertEqual(events[0].video_id, "abc123")
         self.assertEqual(events[0].title, "운동과 수학")
         self.assertEqual(events[0].watched_at.utcoffset(), timedelta(0))
+        self.assertEqual((events[0].channel, events[0].channel_id), ("채널", "example"))
 
     def test_missing_history_is_reported(self) -> None:
         with TemporaryDirectory() as directory:

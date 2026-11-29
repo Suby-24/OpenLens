@@ -27,6 +27,8 @@ class WatchEvent:
     title: str
     url: str
     watched_at: datetime
+    channel: str = ""
+    channel_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,19 @@ def _video_id(url: str) -> str | None:
     return None
 
 
+def channel_id_from_url(url: str) -> str:
+    """Return a stable channel key from /channel/<id>, /@handle or /user/<name> URLs."""
+    parsed = urlparse(url)
+    if parsed.netloc.lower().removeprefix("www.").removeprefix("m.") != "youtube.com":
+        return ""
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) >= 2 and parts[0] in {"channel", "user", "c"}:
+        return parts[1]
+    if parts and parts[0].startswith("@"):
+        return parts[0]
+    return ""
+
+
 class _WatchHistoryHTMLParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -62,6 +77,9 @@ class _WatchHistoryHTMLParser(HTMLParser):
         self.link_depth: int | None = None
         self.link_url: str | None = None
         self.link_text: list[str] = []
+        self.channel_url: str | None = None
+        self.channel_text: list[str] = []
+        self.in_channel_link = False
         self.parts: list[str] = []
         self.events: list[WatchEvent] = []
 
@@ -76,12 +94,20 @@ class _WatchHistoryHTMLParser(HTMLParser):
                 self.content_depth = None
                 self.link_url = None
                 self.link_text = []
+                self.channel_url = None
+                self.channel_text = []
                 self.parts = []
             elif self.outer_depth is not None and "content-cell" in classes and "mdl-typography--body-1" in classes and "mdl-typography--text-right" not in classes:
                 self.content_depth = self.depth
         elif tag == "a" and self.content_depth is not None and self.link_url is None:
             self.link_url = attrs_dict.get("href")
             self.link_depth = self.depth
+        elif tag == "a" and self.content_depth is not None and self.channel_url is None:
+            # The second link in a watch entry points at the uploader's channel.
+            href = attrs_dict.get("href") or ""
+            if channel_id_from_url(href):
+                self.channel_url = href
+                self.in_channel_link = True
         elif tag == "br" and self.content_depth is not None:
             self.parts.append("\n")
 
@@ -89,6 +115,7 @@ class _WatchHistoryHTMLParser(HTMLParser):
         # Finish an entry when its outer container closes.
         if tag == "a":
             self.link_depth = None
+            self.in_channel_link = False
         elif tag == "div":
             if self.content_depth == self.depth:
                 self.content_depth = None
@@ -102,6 +129,8 @@ class _WatchHistoryHTMLParser(HTMLParser):
             self.parts.append(data)
             if self.link_depth is not None:
                 self.link_text.append(data)
+            elif self.in_channel_link:
+                self.channel_text.append(data)
 
     def _finish_entry(self) -> None:
         # Convert the captured title, URL, and timestamp into a watch event.
@@ -123,11 +152,13 @@ class _WatchHistoryHTMLParser(HTMLParser):
         else:
             korean_date = ko_match.group().replace("오전", "AM").replace("오후", "PM").replace("GMT", "")
             watched_at = datetime.strptime(korean_date, "%Y. %m. %d. %p %I:%M:%S %z")
-        self.events.append(WatchEvent(video_id, title, self.link_url, watched_at))
+        channel = " ".join("".join(self.channel_text).split())
+        channel_id = channel_id_from_url(self.channel_url) if self.channel_url else ""
+        self.events.append(WatchEvent(video_id, title, self.link_url, watched_at, channel, channel_id))
 
 
 def read_watch_events(archive_path: str | Path) -> list[WatchEvent]:
-    """Read a YouTube Takeout ZIP or a locally merged watch-events CSV."""
+    """Read a YouTube Takeout ZIP, an extracted watch-history HTML, or a merged CSV."""
     # CSV inputs are already normalized; ZIP inputs need HTML parsing.
     if Path(archive_path).suffix.lower() == ".csv":
         with Path(archive_path).open(newline="", encoding="utf-8") as file:
@@ -135,6 +166,11 @@ def read_watch_events(archive_path: str | Path) -> list[WatchEvent]:
             if reader.fieldnames != list(WATCH_CSV_FIELDS):
                 raise ValueError("Watch CSV columns must be video_id,title,url,watched_at")
             return [WatchEvent(row["video_id"], row["title"], row["url"], datetime.fromisoformat(row["watched_at"])) for row in reader]
+    if Path(archive_path).suffix.lower() == ".html":
+        html = Path(archive_path).read_text(encoding="utf-8")
+        parser = _WatchHistoryHTMLParser()
+        parser.feed(html)
+        return parser.events
     with ZipFile(archive_path) as archive:
         matches = [name for name in archive.namelist() if name.endswith((WATCH_HISTORY_SUFFIX, WATCH_HISTORY_KO_SUFFIX))]
         if len(matches) != 1:
